@@ -1,0 +1,9 @@
+# Compiled binaries / objects
+solution
+a.out
+*.o
+*.out
+*.exe
+
+# Runtime-generated trace consumed by the visualizer
+output.txt

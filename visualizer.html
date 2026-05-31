@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Elevator Control & Optimization Engine — Visualizer</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --text: #c9d1d9;
+    --muted: #8b949e;
+    --accent: #58a6ff;
+    --up: #3fb950;
+    --down: #f85149;
+    --stay: #8b949e;
+    --shaft: #1c2128;
+    --car: #1f6feb;
+    --load: #d29922;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+  }
+  #sidebar {
+    width: 320px;
+    min-width: 320px;
+    background: var(--panel);
+    border-right: 1px solid var(--border);
+    padding: 18px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  h1 { font-size: 16px; margin: 0 0 2px; }
+  .sub { font-size: 12px; color: var(--muted); margin: 0; line-height: 1.4; }
+  .group { display: flex; flex-direction: column; gap: 8px; }
+  .group h2 {
+    font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--muted); margin: 0; font-weight: 600;
+  }
+  button {
+    background: #21262d; color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 7px 10px; font-size: 13px; cursor: pointer;
+  }
+  button:hover { background: #30363d; }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+  button.primary:hover { background: #79b8ff; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=file] { font-size: 12px; color: var(--muted); }
+  label.field { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat {
+    background: #0d1117; border: 1px solid var(--border); border-radius: 6px;
+    padding: 8px 10px;
+  }
+  .stat .v { font-size: 20px; font-weight: 700; }
+  .stat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  #drop { border: 1px dashed var(--border); border-radius: 6px; padding: 10px; text-align: center; font-size: 12px; color: var(--muted); }
+  #drop.hover { border-color: var(--accent); color: var(--accent); }
+  #main { flex: 1; position: relative; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; font-size: 11px; color: var(--muted); }
+  .legend span { display: flex; align-items: center; gap: 4px; }
+  .swatch { width: 11px; height: 11px; border-radius: 2px; display: inline-block; }
+  .turnlabel { font-variant-numeric: tabular-nums; }
+  code { background:#0d1117; padding:1px 4px; border-radius:3px; font-size:11px; }
+</style>
+</head>
+<body>
+  <div id="sidebar">
+    <div>
+      <h1>Elevator Control Engine</h1>
+      <p class="sub">Real-time visualizer for the C scheduler. Parses the <code>output.txt</code> trace produced by the simulation.</p>
+    </div>
+
+    <div class="group">
+      <h2>Load trace</h2>
+      <input type="file" id="fileInput" accept=".txt,text/plain" />
+      <div id="drop">drop output.txt here</div>
+      <button id="sampleBtn">Load built-in sample run</button>
+    </div>
+
+    <div class="group">
+      <h2>Playback</h2>
+      <div class="row">
+        <button id="stepBack">◀ Step</button>
+        <button id="playBtn" class="primary">▶ Play</button>
+        <button id="stepFwd">Step ▶</button>
+      </div>
+      <label class="field"><span>Turn</span><span class="turnlabel" id="turnReadout">0 / 0</span></label>
+      <input type="range" id="turnSlider" min="0" max="0" value="0" />
+      <label class="field"><span>Speed</span><span id="speedReadout">4 turns/s</span></label>
+      <input type="range" id="speedSlider" min="1" max="20" value="4" />
+    </div>
+
+    <div class="group">
+      <h2>Stats this turn</h2>
+      <div class="stats">
+        <div class="stat"><div class="v" id="sFulfilled">0</div><div class="k">Fulfilled</div></div>
+        <div class="stat"><div class="v" id="sPicked">0</div><div class="k">Picked up</div></div>
+        <div class="stat"><div class="v" id="sDropped">0</div><div class="k">Dropped</div></div>
+        <div class="stat"><div class="v" id="sWaiting">0</div><div class="k">Waiting</div></div>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Legend</h2>
+      <div class="legend">
+        <span><i class="swatch" style="background:var(--up)"></i>up</span>
+        <span><i class="swatch" style="background:var(--down)"></i>down</span>
+        <span><i class="swatch" style="background:var(--stay)"></i>idle</span>
+        <span><i class="swatch" style="background:var(--load)"></i>riders aboard</span>
+        <span><i class="swatch" style="background:var(--accent)"></i>waiting (assigned)</span>
+      </div>
+    </div>
+
+    <div class="group">
+      <h2>Config</h2>
+      <p class="sub" id="cfgReadout">No trace loaded.</p>
+    </div>
+  </div>
+
+  <div id="main"><canvas id="cv"></canvas></div>
+
+<script>
+"use strict";
+
+/* ----------------------------------------------------------------------------
+   Trace parser. Matches the format emitted by progg_updated.c:
+     TURN_START:<turn>
+     ELEVATOR:<id>,<floor>,<dir>,<load>,<numWaiting>
+     RIDER_IN_ELV:<elv>,<reqId>,<startFloor>,<reqFloor>
+     RIDER_WAITING:<elv>,<reqId>,<startFloor>,<reqFloor>
+     STATS:<turn>,<cumPicked>,<cumDropped>,<fulfilled>
+     TURN_END:<turn>
+---------------------------------------------------------------------------- */
+function parseTrace(text) {
+  const turns = [];
+  let cur = null;
+  let maxFloor = 0, maxElv = 0;
+
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const [tag, rest] = splitTag(line);
+    const f = rest ? rest.split(",").map(Number) : [];
+
+    switch (tag) {
+      case "TURN_START":
+        cur = { turn: f[0] | 0, elevators: [], stats: { picked: 0, dropped: 0, fulfilled: 0 } };
+        turns.push(cur);
+        break;
+      case "ELEVATOR": {
+        if (!cur) break;
+        const e = { id: f[0] | 0, floor: f[1] | 0, dir: charDir(rest), load: f[3] | 0, waiting: f[4] | 0, aboard: [], waitRiders: [] };
+        cur.elevators[e.id] = e;
+        maxElv = Math.max(maxElv, e.id);
+        maxFloor = Math.max(maxFloor, e.floor);
+        break;
+      }
+      case "RIDER_IN_ELV": {
+        if (!cur) break;
+        const e = cur.elevators[f[0] | 0];
+        if (e) e.aboard.push({ id: f[1] | 0, from: f[2] | 0, to: f[3] | 0 });
+        maxFloor = Math.max(maxFloor, f[2] | 0, f[3] | 0);
+        break;
+      }
+      case "RIDER_WAITING": {
+        if (!cur) break;
+        const e = cur.elevators[f[0] | 0];
+        if (e) e.waitRiders.push({ id: f[1] | 0, from: f[2] | 0, to: f[3] | 0 });
+        maxFloor = Math.max(maxFloor, f[2] | 0, f[3] | 0);
+        break;
+      }
+      case "STATS":
+        if (cur) cur.stats = { picked: f[1] | 0, dropped: f[2] | 0, fulfilled: f[3] | 0 };
+        break;
+      case "TURN_END":
+      default:
+        break;
+    }
+  }
+  // compact elevator arrays (in case of gaps)
+  for (const t of turns) t.elevators = t.elevators.filter(Boolean);
+  return { turns, floors: maxFloor + 1, elevators: maxElv + 1 };
+}
+
+function splitTag(line) {
+  const i = line.indexOf(":");
+  return i === -1 ? [line, ""] : [line.slice(0, i), line.slice(i + 1)];
+}
+function charDir(rest) {
+  // direction is the 3rd comma-field, a char (u/d/s)
+  const parts = rest.split(",");
+  return (parts[2] || "s").trim();
+}
+
+/* ----------------------------------------------------------------------------
+   Synthetic sample trace, in the exact output.txt format, so the page works
+   without running the C program.
+---------------------------------------------------------------------------- */
+function buildSample() {
+  const N = 3, K = 12, TURNS = 40;
+  const lines = [];
+  const rng = mulberry32(7);
+  const elevs = Array.from({ length: N }, (_, i) => ({
+    floor: 0, dir: "s", aboard: [], waiting: []
+  }));
+  const pool = []; // pending requests not yet assigned
+  let nextId = 1, cumPicked = 0, cumDropped = 0, fulfilled = 0;
+
+  for (let turn = 0; turn < TURNS; turn++) {
+    // spawn 0-2 new requests, assign to nearest elevator
+    const spawn = turn < TURNS - 8 ? (rng() * 3) | 0 : 0;
+    for (let s = 0; s < spawn; s++) {
+      let from = (rng() * K) | 0, to = (rng() * K) | 0;
+      if (to === from) to = (to + 1) % K;
+      let best = 0, bd = 1e9;
+      for (let i = 0; i < N; i++) {
+        const d = Math.abs(elevs[i].floor - from) + elevs[i].aboard.length * 2;
+        if (d < bd) { bd = d; best = i; }
+      }
+      elevs[best].waiting.push({ id: nextId++, from, to });
+    }
+
+    elevs.forEach((e) => {
+      // drop
+      const before = e.aboard.length;
+      e.aboard = e.aboard.filter((r) => {
+        if (r.to === e.floor) { cumDropped++; fulfilled++; return false; }
+        return true;
+      });
+      // pick
+      e.waiting = e.waiting.filter((r) => {
+        if (r.from === e.floor && e.aboard.length < 7) { e.aboard.push(r); cumPicked++; return false; }
+        return true;
+      });
+      // decide target: nearest drop, else nearest pickup
+      let target = null;
+      const cands = e.aboard.map((r) => r.to).concat(e.waiting.map((r) => r.from));
+      if (cands.length) {
+        target = cands.reduce((a, b) => Math.abs(b - e.floor) < Math.abs(a - e.floor) ? b : a);
+        e.dir = target > e.floor ? "u" : target < e.floor ? "d" : "s";
+      } else e.dir = "s";
+    });
+
+    // emit BEFORE moving (snapshot of this turn)
+    lines.push(`TURN_START:${turn}`);
+    elevs.forEach((e, i) => {
+      lines.push(`ELEVATOR:${i},${e.floor},${e.dir},${e.aboard.length},${e.waiting.length}`);
+      e.aboard.forEach((r) => lines.push(`RIDER_IN_ELV:${i},${r.id},${r.from},${r.to}`));
+      e.waiting.forEach((r) => lines.push(`RIDER_WAITING:${i},${r.id},${r.from},${r.to}`));
+    });
+    lines.push(`STATS:${turn},${cumPicked},${cumDropped},${fulfilled}`);
+    lines.push(`TURN_END:${turn}`, "");
+
+    // advance one floor toward direction
+    elevs.forEach((e) => {
+      if (e.dir === "u") e.floor = Math.min(K - 1, e.floor + 1);
+      else if (e.dir === "d") e.floor = Math.max(0, e.floor - 1);
+    });
+  }
+  return lines.join("\n");
+}
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ----------------------------------------------------------------------------
+   State + rendering
+---------------------------------------------------------------------------- */
+const App = {
+  data: null,        // { turns, floors, elevators }
+  idx: 0,
+  playing: false,
+  speed: 4,
+  prevFloors: null,  // for smooth interpolation
+  animStart: 0,
+};
+
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+
+function load(text) {
+  const data = parseTrace(text);
+  if (!data.turns.length) { alert("No turns found. Is this an output.txt from the simulation?"); return; }
+  App.data = data;
+  App.idx = 0;
+  App.prevFloors = null;
+  const slider = document.getElementById("turnSlider");
+  slider.max = data.turns.length - 1;
+  slider.value = 0;
+  document.getElementById("cfgReadout").innerHTML =
+    `Elevators: <b>${data.elevators}</b> · Floors: <b>${data.floors}</b> · Turns: <b>${data.turns.length}</b>`;
+  goTo(0, true);
+}
+
+function goTo(i, immediate) {
+  if (!App.data) return;
+  i = Math.max(0, Math.min(App.data.turns.length - 1, i));
+  App.prevFloors = immediate ? null : floorsOf(App.idx);
+  App.idx = i;
+  App.animStart = performance.now();
+  document.getElementById("turnSlider").value = i;
+  updateReadouts();
+}
+
+function floorsOf(i) {
+  const t = App.data.turns[i];
+  const arr = new Array(App.data.elevators).fill(0);
+  t.elevators.forEach((e) => { arr[e.id] = e.floor; });
+  return arr;
+}
+
+function updateReadouts() {
+  const t = App.data.turns[App.idx];
+  document.getElementById("turnReadout").textContent = `${App.idx} / ${App.data.turns.length - 1}`;
+  document.getElementById("sFulfilled").textContent = t.stats.fulfilled;
+  document.getElementById("sPicked").textContent = t.stats.picked;
+  document.getElementById("sDropped").textContent = t.stats.dropped;
+  let waiting = 0;
+  t.elevators.forEach((e) => { waiting += e.waitRiders.length; });
+  document.getElementById("sWaiting").textContent = waiting;
+}
+
+/* ---- canvas sizing ---- */
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const r = cv.parentElement.getBoundingClientRect();
+  cv.width = r.width * dpr;
+  cv.height = r.height * dpr;
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+window.addEventListener("resize", resize);
+
+/* ---- main draw loop ---- */
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!App.data) { drawEmpty(); return; }
+
+  const W = cv.clientWidth, H = cv.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  const { floors, elevators } = App.data;
+  const t = App.data.turns[App.idx];
+
+  const padL = 54, padR = 20, padT = 28, padB = 20;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+  const floorH = plotH / floors;
+  const laneW = plotW / elevators;
+  const carW = Math.min(laneW * 0.6, 90);
+
+  const yOf = (fl) => padT + plotH - (fl + 0.5) * floorH;
+
+  // floor grid + labels
+  ctx.strokeStyle = "#21262d";
+  ctx.fillStyle = "#484f58";
+  ctx.font = "11px ui-monospace, monospace";
+  ctx.textBaseline = "middle";
+  for (let fl = 0; fl < floors; fl++) {
+    const y = yOf(fl);
+    ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+    ctx.textAlign = "right";
+    ctx.fillText(String(fl), padL - 8, y);
+  }
+
+  // interpolation factor for smooth car movement
+  const dur = 1000 / App.speed;
+  const k = App.prevFloors ? Math.min(1, (performance.now() - App.animStart) / (dur * 0.8)) : 1;
+  const ease = k < 0.5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+
+  for (let i = 0; i < elevators; i++) {
+    const e = t.elevators.find((x) => x.id === i);
+    const cx = padL + (i + 0.5) * laneW;
+
+    // shaft
+    ctx.fillStyle = "#11151c";
+    ctx.fillRect(cx - carW / 2 - 4, padT, carW + 8, plotH);
+
+    if (!e) continue;
+
+    // waiting riders: small dots at their origin floors on the left edge of lane
+    ctx.fillStyle = "var(--accent)";
+    ctx.fillStyle = "#58a6ff";
+    e.waitRiders.forEach((r, j) => {
+      const y = yOf(r.from);
+      ctx.beginPath();
+      ctx.arc(cx - carW / 2 - 10, y - 0 + ((j % 3) - 1) * 4, 3, 0, Math.PI * 2);
+      ctx.fill();
+    });
+
+    // car position (interpolated)
+    let fl = e.floor;
+    if (App.prevFloors) fl = App.prevFloors[i] + (e.floor - App.prevFloors[i]) * ease;
+    const cy = yOf(fl);
+    const ch = floorH * 0.8;
+
+    // car body, colored by direction
+    const dirColor = e.dir === "u" ? "#3fb950" : e.dir === "d" ? "#f85149" : "#30363d";
+    ctx.fillStyle = "#1c2330";
+    ctx.strokeStyle = dirColor;
+    ctx.lineWidth = 2;
+    roundRect(ctx, cx - carW / 2, cy - ch / 2, carW, ch, 6);
+    ctx.fill(); ctx.stroke();
+
+    // load bar (riders aboard, cap 7)
+    const cap = 7;
+    const frac = Math.min(1, e.load / cap);
+    ctx.fillStyle = "#d29922";
+    ctx.fillRect(cx - carW / 2 + 4, cy + ch / 2 - 7, (carW - 8) * frac, 4);
+
+    // direction arrow + id + load text
+    ctx.fillStyle = "#e6edf3";
+    ctx.textAlign = "center";
+    ctx.font = "bold 12px ui-monospace, monospace";
+    const arrow = e.dir === "u" ? "▲" : e.dir === "d" ? "▼" : "■";
+    ctx.fillText(`E${i} ${arrow}`, cx, cy - 4);
+    ctx.font = "10px ui-monospace, monospace";
+    ctx.fillStyle = "#8b949e";
+    ctx.fillText(`${e.load}/${cap} · wait ${e.waitRiders.length}`, cx, cy + 9);
+  }
+
+  // turn banner
+  ctx.fillStyle = "#8b949e";
+  ctx.font = "12px ui-monospace, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText(`turn ${t.turn}`, padL, 6);
+}
+
+function drawEmpty() {
+  const W = cv.clientWidth, H = cv.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+  ctx.fillStyle = "#484f58";
+  ctx.font = "14px ui-monospace, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText("Load output.txt or the built-in sample to begin", W / 2, H / 2);
+}
+
+function roundRect(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y);
+  c.arcTo(x + w, y, x + w, y + h, r);
+  c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r);
+  c.arcTo(x, y, x + w, y, r);
+  c.closePath();
+}
+
+/* ----------------------------------------------------------------------------
+   Playback timer
+---------------------------------------------------------------------------- */
+let lastTick = 0;
+function tick(now) {
+  requestAnimationFrame(tick);
+  if (!App.playing || !App.data) { lastTick = now; return; }
+  if (now - lastTick >= 1000 / App.speed) {
+    lastTick = now;
+    if (App.idx >= App.data.turns.length - 1) { setPlaying(false); return; }
+    goTo(App.idx + 1);
+  }
+}
+function setPlaying(p) {
+  App.playing = p;
+  document.getElementById("playBtn").textContent = p ? "❚❚ Pause" : "▶ Play";
+}
+
+/* ----------------------------------------------------------------------------
+   Wiring
+---------------------------------------------------------------------------- */
+document.getElementById("playBtn").onclick = () => {
+  if (!App.data) return;
+  if (App.idx >= App.data.turns.length - 1) goTo(0, true);
+  setPlaying(!App.playing);
+};
+document.getElementById("stepFwd").onclick = () => { setPlaying(false); goTo(App.idx + 1); };
+document.getElementById("stepBack").onclick = () => { setPlaying(false); goTo(App.idx - 1); };
+document.getElementById("turnSlider").oninput = (e) => { setPlaying(false); goTo(+e.target.value, true); };
+document.getElementById("speedSlider").oninput = (e) => {
+  App.speed = +e.target.value;
+  document.getElementById("speedReadout").textContent = `${App.speed} turns/s`;
+};
+document.getElementById("sampleBtn").onclick = () => load(buildSample());
+
+document.getElementById("fileInput").onchange = (e) => {
+  const f = e.target.files[0]; if (!f) return;
+  f.text().then(load);
+};
+
+const drop = document.getElementById("drop");
+["dragenter", "dragover"].forEach((ev) => drop.addEventListener(ev, (e) => {
+  e.preventDefault(); drop.classList.add("hover");
+}));
+["dragleave", "drop"].forEach((ev) => drop.addEventListener(ev, (e) => {
+  e.preventDefault(); drop.classList.remove("hover");
+}));
+drop.addEventListener("drop", (e) => {
+  const f = e.dataTransfer.files[0]; if (f) f.text().then(load);
+});
+
+// keyboard
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space") { e.preventDefault(); document.getElementById("playBtn").click(); }
+  else if (e.code === "ArrowRight") document.getElementById("stepFwd").click();
+  else if (e.code === "ArrowLeft") document.getElementById("stepBack").click();
+});
+
+resize();
+requestAnimationFrame(frame);
+requestAnimationFrame(tick);
+// auto-load sample so the page is never blank
+load(buildSample());
+</script>
+</body>
+</html>
